@@ -12,12 +12,15 @@ import streamlit as st
 from scoring import (
     CRITERION_LABELS,
     DEFAULT_WEIGHTS,
+    IMPORTANCE_MAX,
     LAND_TYPE_SCORES,
     SAMPLE_PROPERTIES,
     SCHOOL_ZONE_OPTIONS,
     Property,
     ScoringPreferences,
     compute_overall_score,
+    effective_weight_percentages,
+    migrate_weights,
     rank_properties,
 )
 
@@ -49,6 +52,8 @@ def init_session() -> None:
             "max_body_corporate": 4_000.0,
             "weights": deepcopy(DEFAULT_WEIGHTS),
         }
+    prefs_data = st.session_state[PREFS_KEY]
+    prefs_data["weights"] = migrate_weights(prefs_data.get("weights", {}))
 
 
 def get_properties() -> list[Property]:
@@ -144,23 +149,48 @@ def render_sidebar_prefs() -> None:
     )
 
     st.sidebar.divider()
-    st.sidebar.subheader("Criterion weights (%)")
-    st.sidebar.caption("Adjust importance of each factor. Total does not need to equal 100.")
+    st.sidebar.subheader("Criterion importance")
+    st.sidebar.caption(
+        "Rate each factor **0–10** (0 = ignore). Ratios matter: price **10** and land **5** "
+        "means price counts twice as much. Percentages below update automatically."
+    )
 
     weights = prefs_data["weights"]
     for key, label in CRITERION_LABELS.items():
         weights[key] = st.sidebar.slider(
             label,
             min_value=0,
-            max_value=30,
+            max_value=IMPORTANCE_MAX,
             value=int(weights.get(key, DEFAULT_WEIGHTS[key])),
             key=f"weight_{key}",
+            help=f"How much {label.lower()} should influence the overall score.",
         )
 
-    total = sum(weights.values())
-    st.sidebar.metric("Total weight", f"{total}%")
+    effective = effective_weight_percentages(weights)
+    if effective:
+        top = sorted(effective.items(), key=lambda item: item[1], reverse=True)[:3]
+        top_summary = ", ".join(
+            f"{CRITERION_LABELS[k]} ({pct:.0f}%)" for k, pct in top
+        )
+        st.sidebar.info(f"**Top drivers:** {top_summary}")
 
-    if st.sidebar.button("Reset weights to defaults", use_container_width=True):
+    with st.sidebar.expander("All effective weights (sum to 100%)"):
+        for key, pct in sorted(effective.items(), key=lambda item: item[1], reverse=True):
+            bar = "█" * max(1, round(pct / 5))
+            st.markdown(f"**{CRITERION_LABELS[key]}** — {pct:.0f}%  \n{bar}")
+
+    preset_col1, preset_col2 = st.sidebar.columns(2)
+    if preset_col1.button("Price focus", use_container_width=True):
+        prefs_data["weights"] = {k: 0 for k in DEFAULT_WEIGHTS}
+        prefs_data["weights"].update(
+            {"price": 10, "cv_ratio": 7, "land_area": 3, "location": 4, "school": 3}
+        )
+        st.rerun()
+    if preset_col2.button("Balanced", use_container_width=True):
+        prefs_data["weights"] = deepcopy(DEFAULT_WEIGHTS)
+        st.rerun()
+
+    if st.sidebar.button("Reset importance to defaults", use_container_width=True):
         prefs_data["weights"] = deepcopy(DEFAULT_WEIGHTS)
         st.rerun()
 
@@ -182,7 +212,10 @@ def render_sidebar_prefs() -> None:
         try:
             payload = json.load(uploaded)
             st.session_state[SESSION_KEY] = payload["properties"]
-            st.session_state[PREFS_KEY] = payload["preferences"]
+            loaded_prefs = payload["preferences"]
+            if "weights" in loaded_prefs:
+                loaded_prefs["weights"] = migrate_weights(loaded_prefs["weights"])
+            st.session_state[PREFS_KEY] = loaded_prefs
             st.sidebar.success("Loaded successfully.")
             st.rerun()
         except (json.JSONDecodeError, KeyError) as exc:
@@ -466,7 +499,8 @@ def main() -> None:
     st.title("Ryan House Comparison App")
     st.markdown(
         "Compare properties in **Westlake Zone, Auckland** across price, location, land, "
-        "schools, motorway access, and more. All scores are **0–10**. Adjust weights in the sidebar to match your priorities."
+        "schools, motorway access, and more. All scores are **0–10**. Set criterion **importance** "
+        "in the sidebar — e.g. price **10** and land **5** makes price twice as influential."
     )
 
     with st.expander("Suggested factors & Westlake tips", expanded=False):

@@ -23,25 +23,50 @@ SCHOOL_ZONE_OPTIONS: dict[str, float] = {
     "Outside preferred school zones": 3.5,
 }
 
+IMPORTANCE_MAX = 10
+
+# Relative importance (0–10). The engine normalises these to percentages automatically.
 DEFAULT_WEIGHTS: dict[str, float] = {
-    "price": 20.0,
-    "location": 15.0,
-    "land_area": 10.0,
-    "land_type": 8.0,
-    "school": 12.0,
-    "motorway": 8.0,
-    "floor_area": 6.0,
-    "bedrooms": 4.0,
-    "condition": 5.0,
-    "rates": 3.0,
-    "body_corporate": 2.0,
-    "flood_risk": 4.0,
-    "sun_aspect": 3.0,
-    "commute_cbd": 5.0,
-    "public_transport": 3.0,
-    "amenities": 2.0,
-    "cv_ratio": 5.0,
+    "price": 10.0,
+    "location": 8.0,
+    "land_area": 5.0,
+    "land_type": 4.0,
+    "school": 6.0,
+    "motorway": 4.0,
+    "floor_area": 3.0,
+    "bedrooms": 2.0,
+    "condition": 3.0,
+    "rates": 2.0,
+    "body_corporate": 1.0,
+    "flood_risk": 2.0,
+    "sun_aspect": 2.0,
+    "commute_cbd": 3.0,
+    "public_transport": 2.0,
+    "amenities": 1.0,
+    "cv_ratio": 3.0,
 }
+
+
+def migrate_weights(weights: dict[str, float]) -> dict[str, float]:
+    """Convert legacy percent-style weights (>10) to the 0–10 importance scale."""
+    if not weights:
+        return DEFAULT_WEIGHTS.copy()
+    peak = max(weights.values(), default=0)
+    if peak <= IMPORTANCE_MAX:
+        return {k: weights.get(k, DEFAULT_WEIGHTS.get(k, 0)) for k in DEFAULT_WEIGHTS}
+    return {
+        k: max(0, min(IMPORTANCE_MAX, round(v / peak * IMPORTANCE_MAX)))
+        for k, v in weights.items()
+        if k in DEFAULT_WEIGHTS
+    }
+
+
+def effective_weight_percentages(weights: dict[str, float]) -> dict[str, float]:
+    active = {k: v for k, v in weights.items() if v > 0}
+    total = sum(active.values())
+    if total == 0:
+        return {}
+    return {k: v / total * 100 for k, v in active.items()}
 
 CRITERION_LABELS: dict[str, str] = {
     "price": "Price (value for money)",
